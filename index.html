@@ -735,6 +735,12 @@
           </div>
         </div>
 
+        <!-- 最近表示したフォルダー（自分の担当だけ） -->
+        <div class="dashboard-section">
+          <div class="section-title" data-i18n="recent.title"></div>
+          <div class="dash-list" id="dash-recent-list"></div>
+        </div>
+
         <!-- 提出後フォロー通知 -->
         <div class="dashboard-section">
           <div class="section-title" id="followupTitle"></div>
@@ -1207,6 +1213,8 @@
         'kpi.accepted': '受注',
         'followup.title': '📮 要フォロー（提出後 {days} 日以上アクションなし）',
         'followup.none': 'フォローが必要な案件はありません',
+        'recent.title': '📁 最近表示したフォルダー',
+        'recent.none': 'Buddyから開いた物件フォルダが、ここに3件まで表示されます（自分の担当のみ）',
         'deadline.title': '⚠️ 手配期限の迫る国内案件',
         'deadline.none': '期限が迫っている未完了案件はありません',
         'projects.title': '案件',
@@ -1377,6 +1385,8 @@
         'kpi.accepted': 'Đã nhận đơn',
         'followup.title': '📮 Cần theo dõi (không có hoạt động từ {days} ngày trở lên sau khi gửi)',
         'followup.none': 'Không có báo giá cần theo dõi',
+        'recent.title': '📁 Thư mục đã mở gần đây',
+        'recent.none': 'Tối đa 3 thư mục dự án bạn đã mở từ Buddy sẽ hiển thị ở đây (chỉ dự án bạn phụ trách)',
         'deadline.title': '⚠️ Báo giá trong nước sắp đến hạn đặt hàng',
         'deadline.none': 'Không có báo giá nào sắp đến hạn',
         'projects.title': 'Dự án',
@@ -1547,6 +1557,8 @@
         'kpi.accepted': 'Accepted',
         'followup.title': '📮 Follow-up Needed (no action for {days}+ days after submission)',
         'followup.none': 'No quotes need follow-up',
+        'recent.title': '📁 Recently Opened Folders',
+        'recent.none': 'Up to 3 project folders you opened from Buddy will appear here (only projects you are in charge of)',
         'deadline.title': '⚠️ Upcoming Order Deadlines (Domestic)',
         'deadline.none': 'No open quotes with upcoming deadlines',
         'projects.title': 'Projects',
@@ -1680,6 +1692,7 @@
         buildSalesFilter();
         buildStageOptions();
         renderDashboard(rawProjects);
+        renderRecentFolders();
         renderFollowUps();
         onFilterChange();
         renderProjectsView();
@@ -1719,6 +1732,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       applyI18n();
       initAuth();
+      watchFolderLink(document.getElementById('pjFolderLink'), () => selectedProjectNo);
     });
 
     /* =========================================================
@@ -1947,6 +1961,71 @@
           </div>
         `;
         deadlineContainer.appendChild(row);
+      });
+    }
+
+    /* =========================================================
+     * 最近表示したフォルダー（このブラウザにだけ、ログイン中の人ごとに保存）
+     * ========================================================= */
+    const RECENT_FOLDERS_SHOWN = 3;
+    const RECENT_FOLDERS_KEPT = 20;   // 担当外を除いても3件出せるよう、少し多めに覚えておく
+
+    function recentFoldersKey() { return 'buddy_recent_folders:' + currentUser.name; }
+
+    function loadRecentFolders() {
+      try {
+        const list = JSON.parse(localStorage.getItem(recentFoldersKey()));
+        return Array.isArray(list) ? list : [];
+      } catch (e) { return []; }
+    }
+
+    function recordRecentFolder(projectNo) {
+      if (!projectNo || !currentUser) return;
+      const list = [projectNo, ...loadRecentFolders().filter(no => no !== projectNo)].slice(0, RECENT_FOLDERS_KEPT);
+      try { localStorage.setItem(recentFoldersKey(), JSON.stringify(list)); } catch (e) { /* 保存できなくてもフォルダは開ける */ }
+      renderRecentFolders();
+    }
+
+    // フォルダのリンクを開いたら記録する（ホイールクリックも含む）。
+    // 一覧を描き直すとリンク自体が消えるので、ブラウザがリンクを開いたあとに記録する
+    function watchFolderLink(link, getProjectNo) {
+      const onOpen = () => {
+        const no = getProjectNo();
+        setTimeout(() => recordRecentFolder(no), 0);
+      };
+      link.addEventListener('click', onOpen);
+      link.addEventListener('auxclick', e => { if (e.button === 1) onOpen(); });
+    }
+
+    function renderRecentFolders() {
+      const container = document.getElementById('dash-recent-list');
+      container.innerHTML = '';
+      // オーナーも含め、本人が担当の物件だけ（編集権限の isProjectOwner は使わない）
+      const items = loadRecentFolders()
+        .map(no => projectsData.find(p => p.projectNo === no))
+        .filter(p => p && p.folderUrl && salesMatches(p.salesPerson, currentUser.name))
+        .slice(0, RECENT_FOLDERS_SHOWN);
+      if (items.length === 0) {
+        container.innerHTML = emptyRow(t('recent.none'));
+        return;
+      }
+      items.forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'dash-row';
+        row.onclick = () => openProjectModal(p.projectNo);
+        row.innerHTML = `
+          <div class="dash-col-main">
+            <span class="dash-item-title">${esc(p.projectNo)} - ${esc(p.name)}</span>
+            <span class="dash-item-sub">${esc(p.client || t('common.notEntered'))}</span>
+          </div>
+          <div class="dash-col-side">
+            <a class="open-file-link" href="${esc(p.folderUrl)}" target="_blank" rel="noopener">📁 ${esc(t('btn.openFolder'))}</a>
+          </div>
+        `;
+        const link = row.querySelector('a');
+        link.addEventListener('click', e => e.stopPropagation());   // 行のクリック（物件の画面を開く）と分ける
+        watchFolderLink(link, () => p.projectNo);
+        container.appendChild(row);
       });
     }
 
@@ -2272,6 +2351,7 @@
         document.getElementById('clientList').innerHTML = clientsList.map(c => `<option value="${esc(c)}"></option>`).join('');
         buildStageOptions();
         renderProjectsView();
+        renderRecentFolders();
         if (selectedProjectNo) openProjectModal(selectedProjectNo, true);
       } catch (e) {
         console.error('Projects Fetch Error:', e);
@@ -2661,7 +2741,7 @@
         const res = await api('createProject', payload);
         if (res.status === 'success') {
           await Promise.all([fetchProjects(), fetchLatestProjects()]);
-          showConfirmModal('pj.created', t('pj.createdWithQuoteDesc', { no: esc(res.projectNo), q: esc(res.quoteNo) }), res.fileUrl, null, res.folderUrl);
+          showConfirmModal('pj.created', t('pj.createdWithQuoteDesc', { no: esc(res.projectNo), q: esc(res.quoteNo) }), res.fileUrl, null, res.folderUrl, res.projectNo);
         } else {
           alert(t('err.create') + res.message);
         }
@@ -2715,7 +2795,7 @@
         const res = await api('addBranch', payload);
         if (res.status === 'success') {
           await Promise.all([fetchProjects(), fetchLatestProjects()]);
-          showConfirmModal('pj.created', t('pj.createdWithQuoteDesc', { no: esc(res.projectNo), q: esc(res.quoteNo) }), res.fileUrl, null, res.folderUrl);
+          showConfirmModal('pj.created', t('pj.createdWithQuoteDesc', { no: esc(res.projectNo), q: esc(res.quoteNo) }), res.fileUrl, null, res.folderUrl, res.projectNo);
         } else {
           alert(t('err.create') + res.message);
         }
@@ -2735,7 +2815,7 @@
       document.getElementById('loadingOverlay').classList.remove('active');
     }
 
-    function showConfirmModal(headerKey, descHtml, url, openBtnKey, folderUrl) {
+    function showConfirmModal(headerKey, descHtml, url, openBtnKey, folderUrl, projectNo) {
       document.getElementById('confirmModalHeader').textContent = t(headerKey);
       document.getElementById('confirmModalDesc').innerHTML = descHtml;
       document.getElementById('openSpreadsheetBtn').textContent = t(openBtnKey || 'btn.openSheet');
@@ -2743,7 +2823,10 @@
       const folderBtn = document.getElementById('openFolderBtn');
       folderBtn.style.display = folderUrl ? '' : 'none';
       folderBtn.onclick = () => {
-        if (folderUrl) window.open(folderUrl, '_blank', 'noopener');
+        if (folderUrl) {
+          window.open(folderUrl, '_blank', 'noopener');
+          recordRecentFolder(projectNo);
+        }
         closeConfirmModal();
       };
 
